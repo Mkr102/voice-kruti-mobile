@@ -31,10 +31,12 @@ jobs:
             flutter create --org com.voicekruti --project-name voice_kruti_mobile .
           fi
 
-      - name: Configure Android permissions
+      - name: Configure Android SDK and permissions
         run: |
           python3 -c '
           from pathlib import Path
+          import re
+
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           if manifest.exists():
               text = manifest.read_text(encoding="utf-8")
@@ -49,6 +51,18 @@ jobs:
               if "android:usesCleartextTraffic=" not in text:
                   text = text.replace("<application", "<application android:usesCleartextTraffic=\"true\"", 1)
               manifest.write_text(text, encoding="utf-8")
+
+          gradle_file = Path("android/app/build.gradle")
+          if not gradle_file.exists():
+              gradle_file = Path("android/app/build.gradle.kts")
+
+          if gradle_file.exists():
+              g = gradle_file.read_text(encoding="utf-8")
+              g = re.sub(r"compileSdk\s*=\s*flutter\.compileSdkVersion", "compileSdk = 35", g)
+              g = re.sub(r"compileSdkVersion\s+flutter\.compileSdkVersion", "compileSdkVersion 35", g)
+              g = re.sub(r"targetSdk\s*=\s*flutter\.targetSdkVersion", "targetSdk = 35", g)
+              g = re.sub(r"targetSdkVersion\s+flutter\.targetSdkVersion", "targetSdkVersion 35", g)
+              gradle_file.write_text(g, encoding="utf-8")
           '
 
       - name: Install dependencies
