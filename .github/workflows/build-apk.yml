@@ -69,19 +69,16 @@ jobs:
               lines = [
                   "",
                   "subprojects { subproject ->",
-                  "    subproject.afterEvaluate {",
-                  '        if (subproject.hasProperty("android")) {',
-                  '            def ext = subproject.extensions.findByName("android")',
-                  "            if (ext != null) {",
-                  "                try { ext.compileSdkVersion 35 } catch (Exception ignored) {}",
-                  "            }",
+                  "    subproject.plugins.withId('com.android.library') {",
+                  "        subproject.android {",
+                  "            compileSdkVersion 35",
                   "        }",
                   "    }",
                   "}",
                   "",
               ]
               add_text = "\n".join(lines)
-              if "subproject.afterEvaluate" not in rg:
+              if "plugins.withId('com.android.library')" not in rg:
                   root_gradle.write_text(rg + add_text, encoding="utf-8")
           EOF
 
