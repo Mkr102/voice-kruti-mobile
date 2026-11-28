@@ -52,18 +52,33 @@ jobs:
                   text = text.replace("<application", "<application android:usesCleartextTraffic=\"true\"", 1)
               manifest.write_text(text, encoding="utf-8")
 
-          gradle_file = Path("android/app/build.gradle")
-          if not gradle_file.exists():
-              gradle_file = Path("android/app/build.gradle.kts")
+          for candidate in ["android/app/build.gradle", "android/app/build.gradle.kts"]:
+              p = Path(candidate)
+              if p.exists():
+                  g = p.read_text(encoding="utf-8")
+                  print("=== BEFORE:", candidate)
+                  for line in g.splitlines()[:35]:
+                      print(line)
 
-          if gradle_file.exists():
-              g = gradle_file.read_text(encoding="utf-8")
-              g = re.sub(r"compileSdk\s*=\s*flutter\.compileSdkVersion", "compileSdk = 35", g)
-              g = re.sub(r"compileSdkVersion\s+flutter\.compileSdkVersion", "compileSdkVersion 35", g)
-              g = re.sub(r"targetSdk\s*=\s*flutter\.targetSdkVersion", "targetSdk = 35", g)
-              g = re.sub(r"targetSdkVersion\s+flutter\.targetSdkVersion", "targetSdkVersion 35", g)
-              gradle_file.write_text(g, encoding="utf-8")
+                  if re.search(r"compileSdk", g):
+                      g = re.sub(r"(compileSdk(?:Version)?\s*(?:=|\s))\s*[^\s\r\n]+", r"\g<1>35", g)
+                  else:
+                      g = re.sub(r"(android\s*\{)", r"\1\n    compileSdk = 35", g, count=1)
+
+                  if re.search(r"targetSdk", g):
+                      g = re.sub(r"(targetSdk(?:Version)?\s*(?:=|\s))\s*[^\s\r\n]+", r"\g<1>35", g)
+                  else:
+                      g = re.sub(r"(defaultConfig\s*\{)", r"\1\n        targetSdk = 35", g, count=1)
+
+                  if not re.search(r"minSdk", g):
+                      g = re.sub(r"(defaultConfig\s*\{)", r"\1\n        minSdk = 21", g, count=1)
+
+                  p.write_text(g, encoding="utf-8")
+                  print("=== AFTER:", candidate)
+                  for line in g.splitlines()[:35]:
+                      print(line)
           '
+          
 
       - name: Install dependencies
         run: flutter pub get
