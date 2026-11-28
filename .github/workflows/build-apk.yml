@@ -2,7 +2,8 @@ name: Build Release APK
 
 on:
   push:
-    branches: [ "main" ]
+    branches:
+      - main
   workflow_dispatch:
 
 jobs:
@@ -16,24 +17,23 @@ jobs:
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
-          distribution: "temurin"
+          distribution: temurin
           java-version: "17"
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
           flutter-version: "3.29.0"
-          channel: "stable"
+          channel: stable
 
       - name: Ensure Android project exists
         run: |
           if [ ! -d "android" ]; then
             flutter create --org com.voicekruti --project-name voice_kruti_mobile .
           fi
-              
-     - name: Configure Android SDK and permissions
-     run: python3 scripts/configure_android.py
 
+      - name: Configure Android SDK and permissions
+        run: python3 scripts/configure_android.py
 
       - name: Install dependencies
         run: flutter pub get
