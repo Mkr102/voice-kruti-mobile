@@ -66,23 +66,23 @@ jobs:
           root_gradle = Path("android/build.gradle")
           if root_gradle.exists():
               rg = root_gradle.read_text(encoding="utf-8")
-              hook = """
-subprojects { subproject ->
-    subproject.afterEvaluate {
-        if (subproject.hasProperty("android")) {
-            def androidExt = subproject.extensions.findByName("android")
-            if (androidExt != null) {
-                try {
-                    androidExt.compileSdkVersion 35
-                } catch (Exception ignored) {}
-            }
-        }
-    }
-}
-"""
+              lines = [
+                  "",
+                  "subprojects { subproject ->",
+                  "    subproject.afterEvaluate {",
+                  '        if (subproject.hasProperty("android")) {',
+                  '            def ext = subproject.extensions.findByName("android")',
+                  "            if (ext != null) {",
+                  "                try { ext.compileSdkVersion 35 } catch (Exception ignored) {}",
+                  "            }",
+                  "        }",
+                  "    }",
+                  "}",
+                  "",
+              ]
+              add_text = "\n".join(lines)
               if "subproject.afterEvaluate" not in rg:
-                  rg += hook
-                  root_gradle.write_text(rg, encoding="utf-8")
+                  root_gradle.write_text(rg + add_text, encoding="utf-8")
           EOF
 
       - name: Install dependencies
@@ -96,4 +96,3 @@ subprojects { subproject ->
         with:
           name: voice-kruti-mobile-apk
           path: build/app/outputs/flutter-apk/app-release.apk
-          
