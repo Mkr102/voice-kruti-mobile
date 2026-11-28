@@ -33,7 +33,7 @@ jobs:
 
       - name: Configure Android SDK and permissions
         run: |
-          python3 -c '
+          python3 - << 'EOF'
           from pathlib import Path
           import re
 
@@ -41,44 +41,36 @@ jobs:
           if manifest.exists():
               text = manifest.read_text(encoding="utf-8")
               perms = [
-                  "<uses-permission android:name=\"android.permission.INTERNET\"/>",
-                  "<uses-permission android:name=\"android.permission.RECORD_AUDIO\"/>",
-                  "<uses-permission android:name=\"android.permission.CAMERA\"/>",
+                  '<uses-permission android:name="android.permission.INTERNET"/>',
+                  '<uses-permission android:name="android.permission.RECORD_AUDIO"/>',
+                  '<uses-permission android:name="android.permission.CAMERA"/>',
               ]
               for p in perms:
                   if p not in text:
                       text = text.replace("<application", p + "\n    <application", 1)
               if "android:usesCleartextTraffic=" not in text:
-                  text = text.replace("<application", "<application android:usesCleartextTraffic=\"true\"", 1)
+                  text = text.replace("<application", '<application android:usesCleartextTraffic="true"', 1)
               manifest.write_text(text, encoding="utf-8")
 
           for candidate in ["android/app/build.gradle", "android/app/build.gradle.kts"]:
               p = Path(candidate)
               if p.exists():
                   g = p.read_text(encoding="utf-8")
-                  print("=== BEFORE:", candidate)
-                  for line in g.splitlines()[:35]:
-                      print(line)
-
-                  if re.search(r"compileSdk", g):
-                      g = re.sub(r"(compileSdk(?:Version)?\s*(?:=|\s))\s*[^\s\r\n]+", r"\g<1>35", g)
-                  else:
+                  g = re.sub(r"compileSdk(?:Version)?\s*(?:=|\s)\s*[^\r\n]+", "compileSdk = 35", g)
+                  g = re.sub(r"targetSdk(?:Version)?\s*(?:=|\s)\s*[^\r\n]+", "targetSdk = 35", g)
+                  g = re.sub(r"minSdk(?:Version)?\s*(?:=|\s)\s*[^\r\n]+", "minSdk = 21", g)
+                  if "compileSdk" not in g:
                       g = re.sub(r"(android\s*\{)", r"\1\n    compileSdk = 35", g, count=1)
-
-                  if re.search(r"targetSdk", g):
-                      g = re.sub(r"(targetSdk(?:Version)?\s*(?:=|\s))\s*[^\s\r\n]+", r"\g<1>35", g)
-                  else:
-                      g = re.sub(r"(defaultConfig\s*\{)", r"\1\n        targetSdk = 35", g, count=1)
-
-                  if not re.search(r"minSdk", g):
-                      g = re.sub(r"(defaultConfig\s*\{)", r"\1\n        minSdk = 21", g, count=1)
-
                   p.write_text(g, encoding="utf-8")
-                  print("=== AFTER:", candidate)
-                  for line in g.splitlines()[:35]:
-                      print(line)
-          '
-          
+
+          gp = Path("android/gradle.properties")
+          if gp.exists():
+              prop = gp.read_text(encoding="utf-8")
+              for key, val in [("android.compileSdk", "35"), ("android.targetSdk", "35"), ("android.minSdk", "21")]:
+                  if key not in prop:
+                      prop += f"\n{key}={val}\n"
+              gp.write_text(prop, encoding="utf-8")
+          EOF
 
       - name: Install dependencies
         run: flutter pub get
