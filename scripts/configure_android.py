@@ -31,10 +31,27 @@ def main() -> None:
                 r"targetSdk(?:Version)?\s*(?:=|\s)\s*[^\r\n]+", "targetSdk = 36", g
             )
             g = re.sub(
-                r"minSdk(?:Version)?\s*(?:=|\s)\s*[^\r\n]+", "minSdk = 21", g
+                r"minSdk(?:Version)?\s*(?:=|\s)\s*[^\r\n]+", "minSdk = 23", g
             )
+            if re.search(r"ndkVersion\s*(?:=|\s)", g):
+                g = re.sub(
+                    r"ndkVersion\s*(?:=|\s)\s*[^\r\n]+",
+                    'ndkVersion = "27.0.12077973"',
+                    g,
+                )
+            elif "compileSdk" in g:
+                g = g.replace(
+                    "compileSdk = 36",
+                    'compileSdk = 36\n    ndkVersion = "27.0.12077973"',
+                    1,
+                )
             if "compileSdk" not in g:
-                g = re.sub(r"(android\s*\{)", r"\1\n    compileSdk = 36", g, count=1)
+                g = re.sub(
+                    r"(android\s*\{)",
+                    r'\1\n    compileSdk = 36\n    ndkVersion = "27.0.12077973"',
+                    g,
+                    count=1,
+                )
             p.write_text(g, encoding="utf-8")
 
     root_gradle = Path("android/build.gradle")
@@ -49,8 +66,8 @@ def main() -> None:
             "                subproject.extensions.add('flutter', [",
             "                    compileSdkVersion: 36,",
             "                    targetSdkVersion: 36,",
-            "                    minSdkVersion: 21,",
-            "                    ndkVersion: project.hasProperty('ndkVersion') ? project.ndkVersion : '25.1.8937393'",
+            "                    minSdkVersion: 23,",
+            "                    ndkVersion: '27.0.12077973'",
             "                ])",
             "            }",
             "        }",
