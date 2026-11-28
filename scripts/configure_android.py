@@ -45,18 +45,33 @@ def main() -> None:
                     'compileSdk = 36\n    ndkVersion = "27.0.12077973"',
                     1,
                 )
-            if "compileSdk" not in g:
-                g = re.sub(
-                    r"(android\s*\{)",
-                    r'\1\n    compileSdk = 36\n    ndkVersion = "27.0.12077973"',
-                    g,
-                    count=1,
-                )
             p.write_text(g, encoding="utf-8")
+
+    settings_gradle = Path("android/settings.gradle")
+    if settings_gradle.exists():
+        sg = settings_gradle.read_text(encoding="utf-8")
+        sg = re.sub(
+            r'(id\s+["\']org\.jetbrains\.kotlin\.android["\']\s+version\s+["\'])[^"\']+(["\'])',
+            r"\g<1>2.1.0\g<2>",
+            sg,
+        )
+        settings_gradle.write_text(sg, encoding="utf-8")
 
     root_gradle = Path("android/build.gradle")
     if root_gradle.exists():
         rg = root_gradle.read_text(encoding="utf-8")
+        if "ext.kotlin_version" in rg:
+            rg = re.sub(
+                r'ext\.kotlin_version\s*=\s*["\'][^"\']+["\']',
+                'ext.kotlin_version = "2.1.0"',
+                rg,
+            )
+        elif "buildscript {" in rg:
+            rg = rg.replace(
+                "buildscript {",
+                'buildscript {\n    ext.kotlin_version = "2.1.0"',
+                1,
+            )
         gradle_lines = [
             "",
             "subprojects { subproject ->",
@@ -77,7 +92,8 @@ def main() -> None:
         ]
         add_text = "\n".join(gradle_lines)
         if "subproject.name == 'speech_to_text'" not in rg:
-            root_gradle.write_text(rg + add_text, encoding="utf-8")
+            rg = rg + add_text
+        root_gradle.write_text(rg, encoding="utf-8")
 
 
 if __name__ == "__main__":
