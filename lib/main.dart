@@ -1,8 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'main_screen.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  await Supabase.initialize(
+    url: 'https://rjovwlbovyrgkwqxhnvi.supabase.co',
+    anonKey: 'YOUR_PUBLISHABLE_KEY_HERE',
+  );
+
   runApp(const VoiceKrutiMobileApp());
 }
 
