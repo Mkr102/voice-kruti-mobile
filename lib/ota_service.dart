@@ -1,14 +1,115 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:open_filex/open_filex.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
+
+class MobileUpdateInfo {
+  final String versionName;
+  final int versionCode;
+  final String apkUrl;
+  final String releaseNotes;
+  final bool forceUpdate;
+
+  const MobileUpdateInfo({
+    required this.versionName,
+    required this.versionCode,
+    required this.apkUrl,
+    required this.releaseNotes,
+    required this.forceUpdate,
+  });
+}
 
 class OtaService {
   static final SupabaseClient _db = Supabase.instance.client;
 
+  Future<MobileUpdateInfo?> checkForUpdate({String? manifestUrl}) async {
+    try {
+      final rows = await _db
+          .from('app_releases')
+          .select()
+          .order('id', ascending: false)
+          .limit(1);
+
+      if (rows.isEmpty) return null;
+
+      final latest = rows.first;
+      final int latestCode = int.tryParse('${latest['version_code'] ?? 0}') ?? 0;
+      final String latestName = (latest['version_name'] ?? '').toString();
+      final String apkUrl = (latest['apk_url'] ?? '').toString().trim();
+      final String notes = (latest['release_notes'] ?? '').toString().trim();
+      final bool forceUpdate = latest['force_update'] == true;
+
+      final info = await PackageInfo.fromPlatform();
+      final int currentCode = int.tryParse(info.buildNumber) ?? 0;
+
+      if (latestCode > currentCode && apkUrl.isNotEmpty) {
+        return MobileUpdateInfo(
+          versionName: latestName,
+          versionCode: latestCode,
+          apkUrl: apkUrl,
+          releaseNotes: notes,
+          forceUpdate: forceUpdate,
+        );
+      }
+      return null;
+    } catch (e) {
+      debugPrint('checkForUpdate error: $e');
+      return null;
+    }
+  }
+
+  Future<File?> downloadAndVerifyApk(
+    MobileUpdateInfo info, {
+    void Function(double progress)? onProgress,
+  }) async {
+    try {
+      final uri = Uri.parse(info.apkUrl);
+      final request = http.Request('GET', uri);
+      final response = await http.Client().send(request);
+
+      if (response.statusCode != 200) {
+        throw Exception('Download failed: ${response.statusCode}');
+      }
+
+      final totalBytes = response.contentLength ?? 0;
+      int receivedBytes = 0;
+
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/voice-kruti-${info.versionName}.apk');
+      final sink = file.openWrite();
+
+      await for (final chunk in response.stream) {
+        receivedBytes += chunk.length;
+        sink.add(chunk);
+        if (onProgress != null && totalBytes > 0) {
+          onProgress(receivedBytes / totalBytes);
+        }
+      }
+
+      await sink.flush();
+      await sink.close();
+
+      if (await file.exists() && await file.length() > 0) {
+        await OpenFilex.open(file.path);
+        return file;
+      }
+      return null;
+    } catch (e) {
+      debugPrint('downloadAndVerifyApk error: $e');
+      final uri = Uri.parse(info.apkUrl);
+      if (await canLaunchUrl(uri)) {
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+      }
+      return null;
+    }
+  }
+
   static Future<void> checkAppStateAndUpdate(BuildContext context) async {
     try {
-      // 1. Live Notice & Maintenance check
       final statusRows = await _db
           .from('app_status')
           .select()
@@ -18,7 +119,8 @@ class OtaService {
       if (statusRows.isNotEmpty && context.mounted) {
         final status = statusRows.first;
         final bool maintenanceMode = status['maintenance_mode'] == true;
-        final String notice = (status['notice_message'] ?? '').toString().trim();
+        final String notice =
+            (status['notice_message'] ?? '').toString().trim();
 
         if (maintenanceMode) {
           await showDialog(
@@ -43,75 +145,56 @@ class OtaService {
         }
       }
 
-      // 2. Latest OTA Release check
-      final releaseRows = await _db
-          .from('app_releases')
-          .select()
-          .order('id', ascending: false)
-          .limit(1);
+      final service = OtaService();
+      final update = await service.checkForUpdate();
+      if (update == null || !context.mounted) return;
 
-      if (releaseRows.isEmpty || !context.mounted) return;
-
-      final latest = releaseRows.first;
-      final int latestCode = int.tryParse('${latest['version_code'] ?? 0}') ?? 0;
-      final String latestName = (latest['version_name'] ?? '').toString();
-      final String apkUrl = (latest['apk_url'] ?? '').toString().trim();
-      final String notes = (latest['release_notes'] ?? '').toString().trim();
-      final bool forceUpdate = latest['force_update'] == true;
-
-      final packageInfo = await PackageInfo.fromPlatform();
-      final int currentCode = int.tryParse(packageInfo.buildNumber) ?? 0;
-
-      if (latestCode > currentCode && apkUrl.isNotEmpty && context.mounted) {
-        await showDialog(
-          context: context,
-          barrierDismissible: !forceUpdate,
-          builder: (ctx) => PopScope(
-            canPop: !forceUpdate,
-            child: AlertDialog(
-              title: Text('Naya Update Available ($latestName)'),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (notes.isNotEmpty) ...[
-                      const Text(
-                        "What's New:",
-                        style: TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(notes),
-                      const SizedBox(height: 12),
-                    ],
-                    Text(
-                      forceUpdate
-                          ? 'Yeh update zaroori hai. Aage badhne ke liye download karein.'
-                          : 'Kya aap naya version download karna chahte hain?',
+      await showDialog(
+        context: context,
+        barrierDismissible: !update.forceUpdate,
+        builder: (ctx) => PopScope(
+          canPop: !update.forceUpdate,
+          child: AlertDialog(
+            title: Text('Naya Update Available (${update.versionName})'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (update.releaseNotes.isNotEmpty) ...[
+                    const Text(
+                      "What's New:",
+                      style: TextStyle(fontWeight: FontWeight.bold),
                     ),
+                    const SizedBox(height: 4),
+                    Text(update.releaseNotes),
+                    const SizedBox(height: 12),
                   ],
-                ),
-              ),
-              actions: [
-                if (!forceUpdate)
-                  TextButton(
-                    onPressed: () => Navigator.pop(ctx),
-                    child: const Text('Baad Mein'),
+                  Text(
+                    update.forceUpdate
+                        ? 'Yeh update zaroori hai. Aage badhne ke liye download karein.'
+                        : 'Kya aap naya version download karna chahte hain?',
                   ),
-                ElevatedButton(
-                  onPressed: () async {
-                    final uri = Uri.parse(apkUrl);
-                    if (await canLaunchUrl(uri)) {
-                      await launchUrl(uri, mode: LaunchMode.externalApplication);
-                    }
-                  },
-                  child: const Text('Download APK'),
-                ),
-              ],
+                ],
+              ),
             ),
+            actions: [
+              if (!update.forceUpdate)
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Baad Mein'),
+                ),
+              ElevatedButton(
+                onPressed: () async {
+                  Navigator.pop(ctx);
+                  await service.downloadAndVerifyApk(update);
+                },
+                child: const Text('Download APK'),
+              ),
+            ],
           ),
-        );
-      }
+        ),
+      );
     } catch (e) {
       debugPrint('OTA check error: $e');
     }
