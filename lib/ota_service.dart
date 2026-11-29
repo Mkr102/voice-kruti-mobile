@@ -1,95 +1,136 @@
-import 'dart:convert';
-import 'dart:io';
-import 'package:crypto/crypto.dart';
-import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
-
-class MobileUpdateInfo {
-  final bool available;
-  final String latestVersion;
-  final int latestVersionCode;
-  final String downloadUrl;
-  final String sha256;
-  final bool mandatory;
-  final List<String> changelog;
-
-  MobileUpdateInfo({
-    required this.available,
-    required this.latestVersion,
-    required this.latestVersionCode,
-    required this.downloadUrl,
-    required this.sha256,
-    required this.mandatory,
-    required this.changelog,
-  });
-}
+import 'package:flutter/material.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class OtaService {
-  final String manifestUrl;
-  final int currentVersionCode;
+  static final SupabaseClient _db = Supabase.instance.client;
 
-  OtaService({
-    required this.manifestUrl,
-    required this.currentVersionCode,
-  });
+  static Future<void> checkAppStateAndUpdate(BuildContext context) async {
+    try {
+      // 1. Live Notice & Maintenance check
+      final statusRows = await _db
+          .from('app_status')
+          .select()
+          .order('id', ascending: false)
+          .limit(1);
 
-  Future<MobileUpdateInfo?> checkForUpdate() async {
-    final res = await http
-        .get(Uri.parse(manifestUrl), headers: {'Cache-Control': 'no-cache'})
-        .timeout(const Duration(seconds: 8));
+      if (statusRows.isNotEmpty && context.mounted) {
+        final status = statusRows.first;
+        final bool maintenanceMode = status['maintenance_mode'] == true;
+        final String notice = (status['notice_message'] ?? '').toString().trim();
 
-    if (res.statusCode != 200) return null;
+        if (maintenanceMode) {
+          await showDialog(
+            context: context,
+            barrierDismissible: false,
+            builder: (_) => AlertDialog(
+              title: const Text('Maintenance Mode'),
+              content: Text(
+                notice.isNotEmpty
+                    ? notice
+                    : 'App abhi maintenance mein hai. Kripya thodi der baad try karein.',
+              ),
+            ),
+          );
+          return;
+        }
 
-    final data = jsonDecode(res.body) as Map<String, dynamic>;
-    final mobile = (data['mobile'] as Map<String, dynamic>?);
-    if (mobile == null) return null;
+        if (notice.isNotEmpty && context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(notice)),
+          );
+        }
+      }
 
-    final remoteCode = (mobile['version_code'] as num?)?.toInt() ?? 0;
-    final changelogRaw = (mobile['changelog'] as List<dynamic>?) ?? [];
+      // 2. Latest OTA Release check
+      final releaseRows = await _db
+          .from('app_releases')
+          .select()
+          .order('id', ascending: false)
+          .limit(1);
 
-    return MobileUpdateInfo(
-      available: remoteCode > currentVersionCode,
-      latestVersion: (mobile['version'] ?? '').toString(),
-      latestVersionCode: remoteCode,
-      downloadUrl: (mobile['download_url'] ?? '').toString(),
-      sha256: (mobile['sha256'] ?? '').toString().trim().toLowerCase(),
-      mandatory: mobile['mandatory'] == true,
-      changelog: changelogRaw.map((e) => e.toString()).toList(),
-    );
+      if (releaseRows.isEmpty || !context.mounted) return;
+
+      final latest = releaseRows.first;
+      final int latestCode = int.tryParse('${latest['version_code'] ?? 0}') ?? 0;
+      final String latestName = (latest['version_name'] ?? '').toString();
+      final String apkUrl = (latest['apk_url'] ?? '').toString().trim();
+      final String notes = (latest['release_notes'] ?? '').toString().trim();
+      final bool forceUpdate = latest['force_update'] == true;
+
+      final packageInfo = await PackageInfo.fromPlatform();
+      final int currentCode = int.tryParse(packageInfo.buildNumber) ?? 0;
+
+      if (latestCode > currentCode && apkUrl.isNotEmpty && context.mounted) {
+        await showDialog(
+          context: context,
+          barrierDismissible: !forceUpdate,
+          builder: (ctx) => PopScope(
+            canPop: !forceUpdate,
+            child: AlertDialog(
+              title: Text('Naya Update Available ($latestName)'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (notes.isNotEmpty) ...[
+                      const Text(
+                        "What's New:",
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(notes),
+                      const SizedBox(height: 12),
+                    ],
+                    Text(
+                      forceUpdate
+                          ? 'Yeh update zaroori hai. Aage badhne ke liye download karein.'
+                          : 'Kya aap naya version download karna chahte hain?',
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                if (!forceUpdate)
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: const Text('Baad Mein'),
+                  ),
+                ElevatedButton(
+                  onPressed: () async {
+                    final uri = Uri.parse(apkUrl);
+                    if (await canLaunchUrl(uri)) {
+                      await launchUrl(uri, mode: LaunchMode.externalApplication);
+                    }
+                  },
+                  child: const Text('Download APK'),
+                ),
+              ],
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      debugPrint('OTA check error: $e');
+    }
   }
 
-  Future<File> downloadAndVerifyApk(
-    MobileUpdateInfo info, {
-    void Function(int percent)? onProgress,
+  static Future<bool> submitBugReport({
+    required String title,
+    required String description,
   }) async {
-    final request = http.Request('GET', Uri.parse(info.downloadUrl));
-    final response = await request.send();
-    final total = response.contentLength ?? 0;
-
-    final tempDir = await getTemporaryDirectory();
-    final apkFile = File('${tempDir.path}/VoiceKrutiMobile-${info.latestVersion}.apk');
-    final sink = apkFile.openWrite();
-
-    int received = 0;
-    await for (final chunk in response.stream) {
-      received += chunk.length;
-      sink.add(chunk);
-      if (total > 0 && onProgress != null) {
-        onProgress(((received / total) * 100).round());
-      }
+    try {
+      await _db.from('bug_reports').insert({
+        'title': title.trim(),
+        'description': description.trim(),
+        'status': 'open',
+      });
+      return true;
+    } catch (e) {
+      debugPrint('Bug report error: $e');
+      return false;
     }
-    await sink.flush();
-    await sink.close();
-
-    if (info.sha256.isNotEmpty) {
-      final bytes = await apkFile.readAsBytes();
-      final actualHash = sha256.convert(bytes).toString().toLowerCase();
-      if (actualHash != info.sha256) {
-        await apkFile.delete();
-        throw Exception('APK SHA-256 verification failed.');
-      }
-    }
-
-    return apkFile;
   }
 }
