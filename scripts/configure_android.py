@@ -47,53 +47,56 @@ def main() -> None:
                 )
             p.write_text(g, encoding="utf-8")
 
-    settings_gradle = Path("android/settings.gradle")
-    if settings_gradle.exists():
-        sg = settings_gradle.read_text(encoding="utf-8")
-        sg = re.sub(
-            r'(id\s+["\']org\.jetbrains\.kotlin\.android["\']\s+version\s+["\'])[^"\']+(["\'])',
-            r"\g<1>2.1.0\g<2>",
-            sg,
-        )
-        settings_gradle.write_text(sg, encoding="utf-8")
+    for s_candidate in ["android/settings.gradle", "android/settings.gradle.kts"]:
+        sp = Path(s_candidate)
+        if sp.exists():
+            sg = sp.read_text(encoding="utf-8")
+            sg = re.sub(
+                r'(org\.jetbrains\.kotlin\.android["\']?\s*(?:\)\s*)?version\s*["\'])[^"\']+(["\'])',
+                r"\g<1>2.1.0\g<2>",
+                sg,
+            )
+            sp.write_text(sg, encoding="utf-8")
 
-    root_gradle = Path("android/build.gradle")
-    if root_gradle.exists():
-        rg = root_gradle.read_text(encoding="utf-8")
-        if "ext.kotlin_version" in rg:
-            rg = re.sub(
-                r'ext\.kotlin_version\s*=\s*["\'][^"\']+["\']',
-                'ext.kotlin_version = "2.1.0"',
-                rg,
+    for b_candidate in ["android/build.gradle", "android/build.gradle.kts"]:
+        bp = Path(b_candidate)
+        if bp.exists():
+            bg = bp.read_text(encoding="utf-8")
+            bg = re.sub(
+                r'(kotlin_version\s*=\s*["\'])[^"\']+(["\'])',
+                r"\g<1>2.1.0\g<2>",
+                bg,
             )
-        elif "buildscript {" in rg:
-            rg = rg.replace(
-                "buildscript {",
-                'buildscript {\n    ext.kotlin_version = "2.1.0"',
-                1,
-            )
-        gradle_lines = [
-            "",
-            "subprojects { subproject ->",
-            "    if (subproject.name == 'speech_to_text') {",
-            "        subproject.afterEvaluate {",
-            "            if (!subproject.extensions.extraProperties.has('flutter')) {",
-            "                subproject.extensions.add('flutter', [",
-            "                    compileSdkVersion: 36,",
-            "                    targetSdkVersion: 36,",
-            "                    minSdkVersion: 23,",
-            "                    ndkVersion: '27.0.12077973'",
-            "                ])",
-            "            }",
-            "        }",
-            "    }",
-            "}",
-            "",
-        ]
-        add_text = "\n".join(gradle_lines)
-        if "subproject.name == 'speech_to_text'" not in rg:
-            rg = rg + add_text
-        root_gradle.write_text(rg, encoding="utf-8")
+            if b_candidate.endswith(".gradle") and "subproject.name == 'speech_to_text'" not in bg:
+                gradle_lines = [
+                    "",
+                    "subprojects { subproject ->",
+                    "    if (subproject.name == 'speech_to_text') {",
+                    "        subproject.afterEvaluate {",
+                    "            if (!subproject.extensions.extraProperties.has('flutter')) {",
+                    "                subproject.extensions.add('flutter', [",
+                    "                    compileSdkVersion: 36,",
+                    "                    targetSdkVersion: 36,",
+                    "                    minSdkVersion: 23,",
+                    "                    ndkVersion: '27.0.12077973'",
+                    "                ])",
+                    "            }",
+                    "        }",
+                    "    }",
+                    "}",
+                    "",
+                ]
+                bg = bg + "\n".join(gradle_lines)
+            bp.write_text(bg, encoding="utf-8")
+
+    gp = Path("android/gradle.properties")
+    if gp.exists():
+        gprop = gp.read_text(encoding="utf-8")
+        if "kotlin.version=" in gprop:
+            gprop = re.sub(r"kotlin\.version=[^\r\n]+", "kotlin.version=2.1.0", gprop)
+        else:
+            gprop = gprop + "\nkotlin.version=2.1.0\n"
+        gp.write_text(gprop, encoding="utf-8")
 
 
 if __name__ == "__main__":
