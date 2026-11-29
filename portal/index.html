@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Voice Kruti Admin Portal</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 20px; }
+    .container { max-width: 900px; margin: auto; display: grid; gap: 20px; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 18px; }
+    h1, h2 { margin-top: 0; }
+    input, textarea, select, button { width: 100%; padding: 10px; margin-top: 8px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #fff; box-sizing: border-box; }
+    button { background: #2563eb; border: none; font-weight: 600; cursor: pointer; }
+    button:hover { background: #1d4ed8; }
+    .btn-secondary { background: #334155; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .topbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .bug-item { border-top: 1px solid #334155; padding: 12px 0; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; background: #334155; }
+    .hidden { display: none; }
+    @media (max-width: 650px) { .row { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="topbar">
+      <h1>Voice Kruti Admin Portal</h1>
+      <button id="logoutBtn" class="btn-secondary hidden" style="width:auto;margin:0;" onclick="logoutAdmin()">Logout</button>
+    </div>
+
+    <div id="loginCard" class="card">
+      <h2>Admin Login</h2>
+      <div class="row">
+        <input id="sbUrl" placeholder="Project URL (https://xxxx.supabase.co)" />
+        <input id="sbKey" placeholder="Publishable Key" />
+      </div>
+      <div class="row">
+        <input id="adminEmail" type="email" placeholder="Admin Email" />
+        <input id="adminPassword" type="password" placeholder="Admin Password" />
+      </div>
+      <button onclick="loginAdmin()">Sign In</button>
+      <p id="loginMsg"></p>
+    </div>
+
+    <div id="dashboardArea" class="hidden" style="display:none;gap:20px;flex-direction:column;">
+      <div class="card">
+        <h2>Push OTA APK Update</h2>
+        <div class="row">
+          <input id="verName" placeholder="Version Name (e.g. 1.0.1)" />
+          <input id="verCode" type="number" placeholder="Version Code (e.g. 2)" />
+        </div>
+        <input id="apkUrl" placeholder="Direct APK Download URL (GitHub Release link)" />
+        <textarea id="relNotes" rows="2" placeholder="What's new / bug fixes..."></textarea>
+        <label style="display:flex;align-items:center;gap:8px;margin-top:10px;">
+          <input id="forceUpdate" type="checkbox" style="width:auto;margin:0;" />
+          Force Update (User must update)
+        </label>
+        <button onclick="pushRelease()">Publish OTA Update</button>
+        <p id="latestReleaseInfo"></p>
+      </div>
+
+      <div class="card">
+        <h2>Live Notice & Maintenance</h2>
+        <input id="bannerMsg" placeholder="Announcement / notice message for app users" />
+        <label style="display:flex;align-items:center;gap:8px;margin-top:10px;">
+          <input id="maintMode" type="checkbox" style="width:auto;margin:0;" />
+          Maintenance Mode ON
+        </label>
+        <button onclick="saveStatus()">Save Status</button>
+      </div>
+
+      <div class="card">
+        <h2>Reported Bugs & Issues</h2>
+        <div id="bugsList">Loading...</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let sb = null;
+
+    function showDashboard(loggedIn) {
+      document.getElementById('loginCard').classList.toggle('hidden', loggedIn);
+      const dash = document.getElementById('dashboardArea');
+      dash.classList.toggle('hidden', !loggedIn);
+      dash.style.display = loggedIn ? 'flex' : 'none';
+      document.getElementById('logoutBtn').classList.toggle('hidden', !loggedIn);
+    }
+
+    async function loginAdmin() {
+      const url = document.getElementById('sbUrl').value.trim();
+      const key = document.getElementById('sbKey').value.trim();
+      const email = document.getElementById('adminEmail').value.trim();
+      const password = document.getElementById('adminPassword').value;
+      const msg = document.getElementById('loginMsg');
+
+      if (!url || !key || !email || !password) {
+        msg.innerText = 'URL, Key, Email aur Password sab daalein.';
+        return;
+      }
+
+      localStorage.setItem('sb_url', url);
+      localStorage.setItem('sb_key', key);
+      sb = window.supabase.createClient(url, key);
+
+      const { error } = await sb.auth.signInWithPassword({ email, password });
+      if (error) {
+        msg.innerText = 'Login failed: ' + error.message;
+        return;
+      }
+
+      msg.innerText = '';
+      showDashboard(true);
+      loadAll();
+    }
+
+    async function logoutAdmin() {
+      if (sb) await sb.auth.signOut();
+      showDashboard(false);
+    }
+
+    async function loadAll() {
+      if (!sb) return;
+
+      const { data: rel } = await sb.from('app_releases').select('*').order('version_code', { ascending: false }).limit(1);
+      if (rel && rel[0]) {
+        document.getElementById('latestReleaseInfo').innerText =
+          `Current Live: v${rel[0].version_name} (code ${rel[0].version_code}) — ${rel[0].apk_url}`;
+      }
+
+      const { data: st } = await sb.from('app_status').select('*').eq('id', 1).single();
+      if (st) {
+        document.getElementById('bannerMsg').value = st.banner_message || '';
+        document.getElementById('maintMode').checked = !!st.maintenance_mode;
+      }
+
+      const { data: bugs, error: bugErr } = await sb.from('bug_reports').select('*').order('id', { ascending: false });
+      const list = document.getElementById('bugsList');
+      if (bugErr) {
+        list.innerText = bugErr.message;
+        return;
+      }
+      if (!bugs || bugs.length === 0) {
+        list.innerHTML = 'Koi bug report nahi hai.';
+        return;
+      }
+      list.innerHTML = bugs.map(b => `
+        <div class="bug-item">
+          <strong>#${b.id} - ${b.title}</strong> <span class="badge">${b.status}</span>
+          <div><small>v${b.app_version || '-'} | ${b.device_info || '-'}</small></div>
+          <p>${b.description || ''}</p>
+          <select onchange="updateBugStatus(${b.id}, this.value)">
+            <option value="open" ${b.status === 'open' ? 'selected' : ''}>Open</option>
+            <option value="fixing" ${b.status === 'fixing' ? 'selected' : ''}>Fixing</option>
+            <option value="fixed" ${b.status === 'fixed' ? 'selected' : ''}>Fixed</option>
+          </select>
+        </div>
+      `).join('');
+    }
+
+    async function pushRelease() {
+      if (!sb) return;
+      const payload = {
+        version_name: document.getElementById('verName').value.trim(),
+        version_code: parseInt(document.getElementById('verCode').value, 10),
+        apk_url: document.getElementById('apkUrl').value.trim(),
+        release_notes: document.getElementById('relNotes').value.trim(),
+        force_update: document.getElementById('forceUpdate').checked
+      };
+      const { error } = await sb.from('app_releases').insert(payload);
+      if (error) return alert(error.message);
+      alert('OTA update publish ho gaya!');
+      loadAll();
+    }
+
+    async function saveStatus() {
+      if (!sb) return;
+      const { error } = await sb.from('app_status').update({
+        banner_message: document.getElementById('bannerMsg').value.trim(),
+        maintenance_mode: document.getElementById('maintMode').checked
+      }).eq('id', 1);
+      if (error) return alert(error.message);
+      alert('Status update ho gaya!');
+    }
+
+    async function updateBugStatus(id, status) {
+      const { error } = await sb.from('bug_reports').update({ status }).eq('id', id);
+      if (error) alert(error.message);
+      else loadAll();
+    }
+
+    window.addEventListener('DOMContentLoaded', async () => {
+      const u = localStorage.getItem('sb_url');
+      const k = localStorage.getItem('sb_key');
+      if (u) document.getElementById('sbUrl').value = u;
+      if (k) document.getElementById('sbKey').value = k;
+      if (u && k) {
+        sb = window.supabase.createClient(u, k);
+        const { data } = await sb.auth.getSession();
+        if (data?.session) {
+          showDashboard(true);
+          loadAll();
+        }
+      }
+    });
+  </script>
+</body>
+</html>
