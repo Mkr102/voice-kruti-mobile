@@ -7,7 +7,7 @@ Future<void> main() async {
 
   await Supabase.initialize(
     url: 'https://rjovwlbovyrgkwqxhnvi.supabase.co',
-    anonKey: 'YOUR_PUBLISHABLE_KEY_HERE',
+    anonKey: 'sb_publishable_yc6FOe3aGKeWRHkveqVkFQ_FDF3yVzg',
   );
 
   runApp(const VoiceKrutiMobileApp());
